@@ -28,6 +28,7 @@ def validate_png(data: bytes) -> tuple[int, int]:
     width = height = None
     seen_idat = False
     seen_iend = False
+    first_chunk = True
     while pos + 8 <= len(data):
         (length,) = struct.unpack(">I", data[pos:pos + 4])
         kind = data[pos + 4:pos + 8]
@@ -38,16 +39,26 @@ def validate_png(data: bytes) -> tuple[int, int]:
         (crc,) = struct.unpack(">I", data[end:end + 4])
         if zlib.crc32(kind + payload) & 0xFFFFFFFF != crc:
             raise ValueError(f"bad CRC in {kind!r} chunk")
+        if first_chunk and kind != b"IHDR":
+            raise ValueError("first PNG chunk is not IHDR")
+        first_chunk = False
         if kind == b"IHDR":
+            if length != 13:
+                raise ValueError(f"IHDR is {length} bytes, expected 13")
             width, height = struct.unpack(">II", payload[:8])
         elif kind == b"IDAT":
             seen_idat = True
         elif kind == b"IEND":
             seen_iend = True
+            pos = end + 4
             break
         pos = end + 4
     if width is None or not seen_idat or not seen_iend:
         raise ValueError("PNG is missing IHDR, IDAT or IEND")
+    if pos != len(data):
+        raise ValueError("trailing bytes after IEND")
+    if width < 1 or height < 1:
+        raise ValueError(f"image has empty dimension {width}x{height}")
     if width > MAX_SIDE or height > MAX_SIDE:
         raise ValueError(f"image is {width}x{height}, over the {MAX_SIDE} cap")
     return width, height
